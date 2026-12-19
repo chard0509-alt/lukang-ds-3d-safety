@@ -7,6 +7,7 @@ import {
   createCoverPlateTexture,
   createSafetyNetTexture,
   createWarningSignTexture,
+  createRoofTileTexture,
   createRoadSignTexture,
   createLabelSprite
 } from './textures';
@@ -31,6 +32,9 @@ function makeMaterials() {
   const netTex = createSafetyNetTexture();
   netTex.repeat.set(3, 3);
 
+  const roofTileTex = createRoofTileTexture('#4a525c', '#2e343d');
+  roofTileTex.repeat.set(4, 2);
+
   const elevSignTex = createWarningSignTexture('⚠ 電梯井危險', '嚴禁靠近・護欄+安全網', '#dc2626');
   const railSignTex = createWarningSignTexture('⚠ 墜落危險區', '臨時施工護欄・前2m禁堆放', '#ea580c');
 
@@ -39,6 +43,8 @@ function makeMaterials() {
     lightGrey: new THREE.MeshStandardMaterial({ map: lightGreyBrickTex, roughness: 0.8, metalness: 0.05 }),
     midGrey: new THREE.MeshStandardMaterial({ map: midGreyBrickTex, roughness: 0.82, metalness: 0.06 }),
     terracotta: new THREE.MeshStandardMaterial({ color: '#c76a42', roughness: 0.65, metalness: 0.1 }),
+    roofTile: new THREE.MeshStandardMaterial({ map: roofTileTex, roughness: 0.72, metalness: 0.12 }),
+    roofSoffit: new THREE.MeshStandardMaterial({ color: '#e7e5e0', roughness: 0.78 }),
     trimWhite: new THREE.MeshStandardMaterial({ color: '#f0eee9', roughness: 0.7 }),
     interiorWall: new THREE.MeshStandardMaterial({ color: '#e5e7eb', roughness: 0.85, side: THREE.DoubleSide }),
     shaftWall: new THREE.MeshStandardMaterial({ color: '#d1d5db', roughness: 0.82, metalness: 0.05 }),
@@ -911,13 +917,168 @@ function buildStairFlight(x, z, w, d, fromY, toY, slabThickness, mats, entranceS
   return { stairGroup, railGroup };
 }
 
-// 建立屋頂馬背／斜屋簷裝飾（還原鹿港在地外觀渲染照的橘紅陶瓦折線屋簷）
+// 輔助函式：沿水平線建立具閩南折線山牆與出挑瓦簷的斜屋頂段
+// points: [[localX, topY_above_base], ...] 依序由起點到終點，沿法線方向(depthSign)往屋頂內側延伸屋坡
+function createFoldedPitchedRoofSegment({
+  originX,
+  originZ,
+  rotY = 0,
+  baseY,
+  points,
+  wallThick = 0.28,
+  roofDepth = 2.6,
+  overhangFront = 0.75,
+  overhangSide = 0.35,
+  mats
+}) {
+  const segGroup = new THREE.Group();
+  segGroup.position.set(originX, baseY, originZ);
+  segGroup.rotation.y = rotY;
+
+  // 1. Extruded gable parapet wall matching elevation polyline
+  const shape = new THREE.Shape();
+  shape.moveTo(points[0][0], 0);
+  for (let i = 0; i < points.length; i++) {
+    shape.lineTo(points[i][0], points[i][1]);
+  }
+  shape.lineTo(points[points.length - 1][0], 0);
+  shape.closePath();
+
+  const gableGeo = new THREE.ExtrudeGeometry(shape, { depth: wallThick, bevelEnabled: false });
+  const gableMesh = new THREE.Mesh(gableGeo, mats.lightGrey);
+  gableMesh.position.z = -wallThick / 2;
+  gableMesh.castShadow = true;
+  gableMesh.receiveShadow = true;
+  segGroup.add(gableMesh);
+
+  // Subtle horizontal white cornice band near top of 4F parapet base
+  const spanLen = points[points.length - 1][0] - points[0][0];
+  const baseBand = new THREE.Mesh(
+    new THREE.BoxGeometry(spanLen + 0.12, 0.18, wallThick + 0.12),
+    mats.trimWhite
+  );
+  baseBand.position.set(points[0][0] + spanLen / 2, 0.12, 0);
+  segGroup.add(baseBand);
+
+  // 2. Sloped roof planes along each folded ridge segment
+  // Roof extends backward (-Z local into roof edge) by roofDepth and forward (+Z local exterior overhang) by overhangFront
+  const totalDepth = roofDepth + overhangFront;
+  const centerZ = (overhangFront - roofDepth) / 2;
+  const tileThick = 0.18;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x1, y1] = points[i];
+    const [x2, y2] = points[i + 1];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen < 0.2) continue;
+    const angle = Math.atan2(dy, dx);
+    const extraL = i === 0 ? overhangSide : 0.12;
+    const extraR = i === points.length - 2 ? overhangSide : 0.12;
+    const plateLen = segLen + extraL + extraR;
+    const shiftAlong = (extraR - extraL) / 2;
+
+    const roofPiece = new THREE.Group();
+    roofPiece.position.set((x1 + x2) / 2, (y1 + y2) / 2, centerZ);
+    roofPiece.rotation.z = angle;
+
+    // Slight downward drainage pitch toward exterior (+Z local) for realistic pitched eaves!
+    const pitchTilt = 0.16; // ~9 deg outward slope
+    const slopePivot = new THREE.Group();
+    slopePivot.rotation.x = pitchTilt;
+
+    // Main slate/tile roof plane
+    const tileMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(plateLen, tileThick, totalDepth),
+      mats.roofTile
+    );
+    tileMesh.position.set(shiftAlong, tileThick / 2 + 0.04, 0);
+    tileMesh.castShadow = true;
+    tileMesh.receiveShadow = true;
+    slopePivot.add(tileMesh);
+
+    // Underside bright soffit ceiling
+    const soffit = new THREE.Mesh(
+      new THREE.BoxGeometry(plateLen - 0.08, 0.06, totalDepth - 0.08),
+      mats.roofSoffit
+    );
+    soffit.position.set(shiftAlong, -0.02, 0);
+    slopePivot.add(soffit);
+
+    // Signature Lukang terracotta fascia trim along front & back eaves
+    const frontFascia = new THREE.Mesh(
+      new THREE.BoxGeometry(plateLen + 0.08, 0.22, 0.14),
+      mats.terracotta
+    );
+    frontFascia.position.set(shiftAlong, 0.06, totalDepth / 2 + 0.02);
+    slopePivot.add(frontFascia);
+
+    const ridgeCap = new THREE.Mesh(
+      new THREE.BoxGeometry(plateLen + 0.06, 0.14, 0.22),
+      mats.terracotta
+    );
+    ridgeCap.position.set(shiftAlong, tileThick + 0.08, -totalDepth / 2 + 0.12);
+    slopePivot.add(ridgeCap);
+
+    roofPiece.add(slopePivot);
+    segGroup.add(roofPiece);
+  }
+
+  return segGroup;
+}
+
+// 輔助函式：屋突單坡斜屋頂（依 A2-8 屋突頂板平面圖實際斜率建置）
+function createPenthouseSlopedRoof(cx, cz, w, d, baseY, highY, lowY, slopeAxis, mats) {
+  const group = new THREE.Group();
+  const overhang = 0.52;
+  const roofW = w + overhang * 2;
+  const roofD = d + overhang * 2;
+  const avgY = (highY + lowY) / 2;
+  const rise = highY - lowY;
+
+  // Wedge/trapezoid side walls closing the gap between flat penthouse top (baseY) and sloped roof
+  const midH = Math.max(0.2, avgY - baseY);
+  const filler = new THREE.Mesh(new THREE.BoxGeometry(w, midH, d), mats.midGrey);
+  filler.position.set(cx, baseY + midH / 2, cz);
+  group.add(filler);
+
+  const roofPivot = new THREE.Group();
+  roofPivot.position.set(cx, avgY, cz);
+  if (slopeAxis === 'northToSouth') {
+    // High at north (-Z), slopes down to south (+Z) — matches R06 (+2050 -> +1900)
+    roofPivot.rotation.x = Math.atan2(rise, d);
+  } else {
+    // High at east (+X), slopes down to west (-X) — matches R07 (+2110 -> +2040)
+    roofPivot.rotation.z = Math.atan2(rise, w);
+  }
+
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(roofW, 0.22, roofD), mats.roofTile);
+  slab.position.y = 0.11;
+  slab.castShadow = true;
+  slab.receiveShadow = true;
+
+  const fasciaN = new THREE.Mesh(new THREE.BoxGeometry(roofW + 0.08, 0.24, 0.12), mats.terracotta);
+  fasciaN.position.set(0, 0.08, -roofD / 2);
+  const fasciaS = new THREE.Mesh(new THREE.BoxGeometry(roofW + 0.08, 0.24, 0.12), mats.terracotta);
+  fasciaS.position.set(0, 0.08, roofD / 2);
+  const fasciaW = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, roofD + 0.08), mats.terracotta);
+  fasciaW.position.set(-roofW / 2, 0.08, 0);
+  const fasciaE = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, roofD + 0.08), mats.terracotta);
+  fasciaE.position.set(roofW / 2, 0.08, 0);
+
+  roofPivot.add(slab, fasciaN, fasciaS, fasciaW, fasciaE);
+  group.add(roofPivot);
+  return group;
+}
+
+// 建立鹿港變電所屋頂折線斜屋頂飛簷造型（依 A3-1 西/南立面、A3-2 北/東立面、A2-8 屋突頂板圖建置）
 function buildRoofParapetAccent(mats) {
   const group = new THREE.Group();
-  const yTop = 17.0 + 1.25;
+  const rfY = 17.0;
 
-  // Low parapet + orange terracotta coping along main roof perimeter
-  const segs = [
+  // Low concrete curb 0.35m around main roof perimeter
+  const curbSegs = [
     [10.9, 25.8, 58.45, 25.8],
     [58.45, 25.8, 58.45, 16.8],
     [58.45, 16.8, 49.45, 16.8],
@@ -927,40 +1088,150 @@ function buildRoofParapetAccent(mats) {
     [20.95, 0.0, 20.95, 5.8],
     [10.9, 13.8, 10.9, 25.8]
   ];
-
-  segs.forEach(([x1, z1, x2, z2]) => {
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const len = Math.hypot(dx, dz);
-    const yaw = Math.atan2(dz, dx);
-
-    // Decorative terracotta coping cap (signature look from photos)
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(len + 0.2, 0.28, 0.42), mats.terracotta);
-    cap.position.set((x1 + x2) / 2, yTop, (z1 + z2) / 2);
-    cap.rotation.y = -yaw;
-    group.add(cap);
-
-    // Low concrete curb 0.35m (so temporary guardrails remain clearly visible and required!)
+  curbSegs.forEach(([x1, z1, x2, z2]) => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const yaw = Math.atan2(z2 - z1, x2 - x1);
     const curb = new THREE.Mesh(new THREE.BoxGeometry(len, 0.35, 0.24), mats.lightGrey);
-    curb.position.set((x1 + x2) / 2, 17.18, (z1 + z2) / 2);
+    curb.position.set((x1 + x2) / 2, rfY + 0.18, (z1 + z2) / 2);
     curb.rotation.y = -yaw;
     group.add(curb);
   });
 
-  // Roof penthouse caps
-  const pentCaps = [
-    [18.95, 9.8, 4.4, 8.4],
-    [45.1, 13.85, 9.0, 7.6]
-  ];
-  pentCaps.forEach(([cx, cz, w, d]) => {
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, d), mats.midGrey);
-    slab.position.set(cx, 20.6, cz);
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.18, d + 0.25), mats.terracotta);
-    edge.position.set(cx, 20.78, cz);
-    group.add(slab, edge);
-  });
+  // 1. 南向立面（館前街側，Z = 25.8，面對 +Z）：A3-1 經典三段高低錯落折線斜屋頂
+  // 西段（軸線 2→3）單坡上揚飛簷
+  group.add(
+    createFoldedPitchedRoofSegment({
+      originX: 10.9,
+      originZ: 25.8,
+      rotY: 0,
+      baseY: rfY,
+      points: [
+        [0.0, 1.95],
+        [6.6, 1.35]
+      ],
+      roofDepth: 2.4,
+      overhangFront: 0.75,
+      mats
+    })
+  );
 
-  // 1F West cultural room terracotta cornice trim (matches front rendering photo)
+  // 中主段（軸線 3→7）不對稱雙坡大屋脊折線斜屋頂（最高點於軸線 4~5 間）
+  group.add(
+    createFoldedPitchedRoofSegment({
+      originX: 17.5,
+      originZ: 25.8,
+      rotY: 0,
+      baseY: rfY,
+      points: [
+        [0.0, 1.45],
+        [7.6, 3.05],
+        [22.3, 1.45]
+      ],
+      roofDepth: 2.8,
+      overhangFront: 0.85,
+      mats
+    })
+  );
+
+  // 東段（軸線 7→9）呼應式雙坡折線斜屋頂
+  group.add(
+    createFoldedPitchedRoofSegment({
+      originX: 39.8,
+      originZ: 25.8,
+      rotY: 0,
+      baseY: rfY,
+      points: [
+        [0.0, 1.55],
+        [11.8, 2.75],
+        [18.65, 1.65]
+      ],
+      roofDepth: 2.6,
+      overhangFront: 0.8,
+      mats
+    })
+  );
+
+  // 2. 北向立面（復興路171巷側，面對 -Z，rotY = Math.PI）：對應 A3-2 北向立面折線斜屋頂
+  // 北翼 SC 室上方（軸線 4→6，X: 36.8 → 20.95, Z = 0.0）
+  group.add(
+    createFoldedPitchedRoofSegment({
+      originX: 36.8,
+      originZ: 0.0,
+      rotY: Math.PI,
+      baseY: rfY,
+      points: [
+        [0.0, 1.45],
+        [9.8, 2.75],
+        [15.85, 1.55]
+      ],
+      roofDepth: 2.5,
+      overhangFront: 0.75,
+      mats
+    })
+  );
+
+  // 東段北緣（23kV GIS 室上方，X: 58.45 → 49.45, Z = 16.8）
+  group.add(
+    createFoldedPitchedRoofSegment({
+      originX: 58.45,
+      originZ: 16.8,
+      rotY: Math.PI,
+      baseY: rfY,
+      points: [
+        [0.0, 1.65],
+        [9.0, 2.45]
+      ],
+      roofDepth: 2.1,
+      overhangFront: 0.65,
+      mats
+    })
+  );
+
+  // 3. 西向立面（萬壽路側，X = 10.9, Z: 13.8 → 25.8，面對 -X，rotY = -Math.PI/2）
+  group.add(
+    createFoldedPitchedRoofSegment({
+      originX: 10.9,
+      originZ: 13.8,
+      rotY: -Math.PI / 2,
+      baseY: rfY,
+      points: [
+        [0.0, 1.45],
+        [12.0, 1.95]
+      ],
+      roofDepth: 2.2,
+      overhangFront: 0.7,
+      mats
+    })
+  );
+
+  // 4. 東向立面（復興路側，X = 58.45, Z: 25.8 → 16.8，面對 +X，rotY = Math.PI/2）
+  group.add(
+    createFoldedPitchedRoofSegment({
+      originX: 58.45,
+      originZ: 25.8,
+      rotY: Math.PI / 2,
+      baseY: rfY,
+      points: [
+        [0.0, 1.65],
+        [9.0, 1.65]
+      ],
+      roofDepth: 2.2,
+      overhangFront: 0.7,
+      mats
+    })
+  );
+
+  // 5. 兩座屋突單坡斜屋頂（依 A2-8 屋突頂板實際標高）
+  // 甲梯屋突 R06: 北高 +20.50m → 南低 +19.55m
+  group.add(
+    createPenthouseSlopedRoof(18.95, 9.8, 4.0, 8.0, 20.5, 21.15, 20.45, 'northToSouth', mats)
+  );
+  // 電梯/太陽能/乙梯屋突 R07: 東高 +21.35m → 西低 +20.60m
+  group.add(
+    createPenthouseSlopedRoof(45.12, 13.85, 8.65, 7.3, 20.5, 21.35, 20.6, 'eastToWest', mats)
+  );
+
+  // 6. 1F 西側文康室單層屋頂收邊飾帶（對應入口照片紅磚牆上方橘紅陶瓦線條）
   const westTrimSegs = [
     [0, 13.8, 10.9, 13.8],
     [0, 13.8, 0, 25.8],
@@ -1187,10 +1458,11 @@ export function buildLukangBuildingScene(scene) {
       fGroup.add(slabMesh);
     });
 
-    // Structural RC columns along main grid intersections inside slabs
+    // Structural RC columns along main grid intersections inside slabs (skip open 2F terrace roof where there is no 3F above)
     const colGeo = new THREE.BoxGeometry(0.65, floor.height, 0.65);
     BUILDING_META.gridX.forEach((gx) => {
       BUILDING_META.gridZ.forEach((gz) => {
+        if (floor.id === '2F' && gx.pos < 10.5) return;
         const inside = floor.slabs.some(
           (s) => gx.pos >= s.x1 - 0.1 && gx.pos <= s.x2 + 0.1 && gz.pos >= s.z1 - 0.1 && gz.pos <= s.z2 + 0.1
         );

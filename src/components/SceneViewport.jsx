@@ -419,12 +419,14 @@ export default function SceneViewport({
       }
     });
 
-    // Exterior wall & elevator shaft wall display mode: solid / translucent / hidden (取消實牆)
+    // Exterior wall, pitched roof & elevator/stair shaft wall display mode: solid / translucent / hidden (取消實牆)
     const extMaterials = [
       built.mats.redBrick,
       built.mats.lightGrey,
       built.mats.midGrey,
       built.mats.terracotta,
+      built.mats.roofTile,
+      built.mats.roofSoffit,
       built.mats.trimWhite,
       built.mats.shaftWall
     ];

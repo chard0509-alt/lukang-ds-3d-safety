@@ -203,6 +203,37 @@ export function createWarningSignTexture(title, subtitle, bgColor = '#ef4444', t
   return tex;
 }
 
+export function createRoofTileTexture(baseColor = '#4b525c', ribColor = '#333840') {
+  const c = createCanvas(256, 256);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Horizontal tile course seams
+  ctx.strokeStyle = 'rgba(20, 24, 30, 0.45)';
+  ctx.lineWidth = 3;
+  for (let y = 0; y <= 256; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+
+  // Vertical ribbed roof tile flutes (Min-Nan / modern slate tile feel)
+  for (let x = 0; x < 256; x += 24) {
+    ctx.fillStyle = ribColor;
+    ctx.fillRect(x, 0, 7, 256);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(x + 7, 0, 4, 256);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createRoadSignTexture(roadName, subText = '') {
   const c = createCanvas(1024, 256);
   const ctx = c.getContext('2d');
