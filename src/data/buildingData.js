@@ -413,6 +413,7 @@ export const FLOORS = [
         name: '文康室北側管道地板開口 (140×60)',
         kind: 'hole',
         protection: 'cover',
+        yOffset: -0.3,
         x: 9.8, z: 14.4, w: 1.4, d: 0.6,
         fallHeight: 5.0,
         note: '圖示「管道140*60(地板開口)」，下通 B1F'
@@ -423,6 +424,7 @@ export const FLOORS = [
         name: '茶水間南側管道地板開口 (140×60)',
         kind: 'hole',
         protection: 'cover',
+        yOffset: -0.3,
         x: 9.5, z: 21.8, w: 1.4, d: 0.6,
         fallHeight: 5.0,
         note: '圖示「管道140*60(地板開口)」，小開口設警示黃色覆蓋板'
@@ -433,6 +435,7 @@ export const FLOORS = [
         name: '無障礙廁所管道間 (25×70)',
         kind: 'hole',
         protection: 'cover',
+        yOffset: -0.3,
         x: 8.1, z: 18.2, w: 0.35, d: 0.7,
         fallHeight: 5.0,
         note: '圖示「管道間 25×70」'

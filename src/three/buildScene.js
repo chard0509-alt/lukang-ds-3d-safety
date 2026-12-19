@@ -405,9 +405,27 @@ function buildElevatorShaftEnclosure(op, floor, mats) {
   return group;
 }
 
+// 自動取得開口所在樓板的實際 yOffset，確保護蓋、護欄與紅框 100% 貼齊該處地面
+function resolveOpeningYOffset(op, floor) {
+  if (typeof op.yOffset === 'number') return op.yOffset;
+  let px = op.x;
+  let pz = op.z;
+  if (op.kind === 'edge' && op.segments?.length) {
+    px = (op.segments[0].x1 + op.segments[0].x2) / 2;
+    pz = (op.segments[0].z1 + op.segments[0].z2) / 2;
+  }
+  if (typeof px === 'number' && typeof pz === 'number') {
+    const hitSlab = floor.slabs.find(
+      (s) => px >= s.x1 - 0.35 && px <= s.x2 + 0.35 && pz >= s.z1 - 0.35 && pz <= s.z2 + 0.35
+    );
+    if (hitSlab && typeof hitSlab.yOffset === 'number') return hitSlab.yOffset;
+  }
+  return 0;
+}
+
 // 建立單一開口的「防護前」與「防護後」兩組 3D 物件
 function buildOpeningObjects(op, floor, mats) {
-  const baseY = floor.elevation + (op.yOffset || 0);
+  const baseY = floor.elevation + resolveOpeningYOffset(op, floor);
   const root = new THREE.Group();
   root.userData = { openingId: op.id, floorId: floor.id, spaceId: op.spaceId };
 
@@ -489,20 +507,22 @@ function buildOpeningObjects(op, floor, mats) {
 
     // --- PROTECTED VISUAL ---
     if (op.protection === 'cover') {
-      // 《營造安全衛生設施標準》第 21 條：黃色警告覆蓋板＋四角防位移固定壓片
+      // 《營造安全衛生設施標準》第 21 條：黃色警告覆蓋板＋四角防位移固定壓片（底面密接貼齊樓板地面）
       const plateW = w + 0.16;
       const plateD = d + 0.16;
-      const plateGeo = new THREE.BoxGeometry(plateW, 0.04, plateD);
+      const plateH = 0.026;
+      const plateGeo = new THREE.BoxGeometry(plateW, plateH, plateD);
       const plate = new THREE.Mesh(plateGeo, mats.coverPlate);
-      plate.position.set(x, baseY + 0.025, z);
+      plate.position.set(x, baseY + plateH / 2, z);
       plate.castShadow = true;
       plate.receiveShadow = true;
       plate.userData = { openingId: op.id };
       protectedGroup.add(plate);
       hitMeshes.push(plate);
 
-      // 4 anti-displacement anchor corner brackets
-      const clampGeo = new THREE.BoxGeometry(0.14, 0.06, 0.14);
+      // 4 anti-displacement anchor corner brackets seated flush on floor surface
+      const clampH = 0.034;
+      const clampGeo = new THREE.BoxGeometry(0.14, clampH, 0.14);
       [
         [x - plateW / 2 + 0.05, z - plateD / 2 + 0.05],
         [x + plateW / 2 - 0.05, z - plateD / 2 + 0.05],
@@ -510,7 +530,7 @@ function buildOpeningObjects(op, floor, mats) {
         [x + plateW / 2 - 0.05, z + plateD / 2 - 0.05]
       ].forEach(([cx, cz]) => {
         const c = new THREE.Mesh(clampGeo, mats.coverClamp);
-        c.position.set(cx, baseY + 0.035, cz);
+        c.position.set(cx, baseY + clampH / 2, cz);
         protectedGroup.add(c);
       });
     } else if (op.protection === 'safety_net') {
