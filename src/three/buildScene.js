@@ -405,6 +405,42 @@ function buildElevatorShaftEnclosure(op, floor, mats) {
   return group;
 }
 
+// 建立樓梯井三面貼合 RC 實牆（甲梯出入口在南、三面實牆在西/東/北；乙梯出入口在北、三面實牆在西/東/南）
+function buildStairShaftEnclosure(x, z, w, d, baseY, height, mats, openingId, entranceSide = 'south') {
+  const group = new THREE.Group();
+  const thick = 0.2;
+  const x1 = x - w / 2 - thick / 2;
+  const x2 = x + w / 2 + thick / 2;
+  const backZ = entranceSide === 'north' ? z + d / 2 + thick / 2 : z - d / 2 - thick / 2;
+  const sideShiftZ = entranceSide === 'north' ? thick / 2 : -thick / 2;
+
+  // West wall flush against west flight outer edge
+  const westWall = new THREE.Mesh(new THREE.BoxGeometry(thick, height, d + thick), mats.shaftWall);
+  westWall.position.set(x1, baseY + height / 2, z + sideShiftZ);
+  westWall.castShadow = true;
+  westWall.receiveShadow = true;
+
+  // East wall flush against east flight outer edge
+  const eastWall = new THREE.Mesh(new THREE.BoxGeometry(thick, height, d + thick), mats.shaftWall);
+  eastWall.position.set(x2, baseY + height / 2, z + sideShiftZ);
+  eastWall.castShadow = true;
+  eastWall.receiveShadow = true;
+
+  // Back wall flush against mid landing back edge (north for 甲梯, south for 乙梯)
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(w + thick * 2, height, thick), mats.shaftWall);
+  backWall.position.set(x, baseY + height / 2, backZ);
+  backWall.castShadow = true;
+  backWall.receiveShadow = true;
+
+  group.add(westWall, eastWall, backWall);
+  if (openingId) {
+    group.traverse((ch) => {
+      if (ch.isMesh) ch.userData.openingId = openingId;
+    });
+  }
+  return group;
+}
+
 // 自動取得開口所在樓板的實際 yOffset，確保護蓋、護欄與紅框 100% 貼齊該處地面
 function resolveOpeningYOffset(op, floor) {
   if (typeof op.yOffset === 'number') return op.yOffset;
@@ -437,6 +473,22 @@ function buildOpeningObjects(op, floor, mats) {
   const hitMeshes = [];
 
   if (op.kind === 'edge' && op.segments) {
+    // Special handling for B1F stair edges (B1F-OP-02 乙梯 entrance north, B1F-OP-03 甲梯 entrance south):
+    if (op.id === 'B1F-OP-02' || op.id === 'B1F-OP-03') {
+      const isStairA = op.id === 'B1F-OP-03';
+      const sx = isStairA ? 19.0 : 46.2;
+      const sz = isStairA ? 9.8 : 14.4;
+      const sw = isStairA ? 2.8 : 3.4;
+      const sd = isStairA ? 3.4 : 3.6;
+      const entranceSide = isStairA ? 'south' : 'north';
+      shaftEnclosure = buildStairShaftEnclosure(sx, sz, sw, sd, baseY, floor.height, mats, op.id, entranceSide);
+      shaftEnclosure.traverse((ch) => {
+        if (ch.isMesh) hitMeshes.push(ch);
+      });
+      root.add(shaftEnclosure);
+      railSubGroup = new THREE.Group();
+    }
+
     // 1. Unprotected edge: pulsing red danger strips + floating posts
     op.segments.forEach((seg, idx) => {
       const dx = seg.x2 - seg.x1;
@@ -471,8 +523,15 @@ function buildOpeningObjects(op, floor, mats) {
           hitMeshes.push(ch);
         }
       });
-      protectedGroup.add(rail);
+      if (railSubGroup) {
+        railSubGroup.add(rail);
+      } else {
+        protectedGroup.add(rail);
+      }
     });
+    if (railSubGroup) {
+      protectedGroup.add(railSubGroup);
+    }
   } else {
     // Rectangular floor opening: hole, stair, or elevator
     const { x, z, w, d } = op;
@@ -598,9 +657,21 @@ function buildOpeningObjects(op, floor, mats) {
 
       protectedGroup.add(railSubGroup, netSubGroup);
     } else {
-      // Standard guardrail around big hole or stair well (for B1F elevator pit B06, also build solid shaft enclosure!)
+      // Standard guardrail around big hole or stair well
+      // For B1F elevator pit B06 -> solid elevator shaft enclosure
+      // For all stair wells (1F~RF 甲梯/乙梯) -> solid 3-side RC walls flush with stair flights;
+      // 甲梯 entrance on south (walls W/E/N), 乙梯 entrance on north (walls W/E/S)
+      const isStairB = op.kind === 'stair' && op.x > 30;
+      const stairEntrance = isStairB ? 'north' : 'south';
       if (op.id === 'B1F-OP-01') {
         shaftEnclosure = buildElevatorShaftEnclosure(op, floor, mats);
+        shaftEnclosure.traverse((ch) => {
+          if (ch.isMesh) hitMeshes.push(ch);
+        });
+        root.add(shaftEnclosure);
+        railSubGroup = new THREE.Group();
+      } else if (op.kind === 'stair') {
+        shaftEnclosure = buildStairShaftEnclosure(x, z, w, d, baseY, floor.height, mats, op.id, stairEntrance);
         shaftEnclosure.traverse((ch) => {
           if (ch.isMesh) hitMeshes.push(ch);
         });
@@ -610,12 +681,19 @@ function buildOpeningObjects(op, floor, mats) {
       const pad = 0.06;
       const edges =
         op.kind === 'stair'
-          ? [
-              // Leave south entrance side open for walking onto stair
-              [x1 - pad, z1 - pad, x2 + pad, z1 - pad, true],
-              [x2 + pad, z1 - pad, x2 + pad, z2 + pad, false],
-              [x1 - pad, z2 + pad, x1 - pad, z1 - pad, false]
-            ]
+          ? isStairB
+            ? [
+                // 乙梯: leave north entrance open toward elevator lobby; guardrails on W, S, E when walls cancelled
+                [x1 - pad, z2 + pad, x2 + pad, z2 + pad, true],
+                [x2 + pad, z1 - pad, x2 + pad, z2 + pad, false],
+                [x1 - pad, z2 + pad, x1 - pad, z1 - pad, false]
+              ]
+            : [
+                // 甲梯: leave south entrance open toward lobby; guardrails on W, N, E when walls cancelled
+                [x1 - pad, z1 - pad, x2 + pad, z1 - pad, true],
+                [x2 + pad, z1 - pad, x2 + pad, z2 + pad, false],
+                [x1 - pad, z2 + pad, x1 - pad, z1 - pad, false]
+              ]
           : [
               [x1 - pad, z1 - pad, x2 + pad, z1 - pad, true],
               [x2 + pad, z1 - pad, x2 + pad, z2 + pad, false],
@@ -678,55 +756,66 @@ function buildOpeningObjects(op, floor, mats) {
   };
 }
 
-// 建立實心 RC 結構體雙折跑樓梯（甲梯、乙梯）與斜向臨時護欄，與上下樓板密接無縫
-function buildStairFlight(x, z, w, d, fromY, toY, slabThickness, mats) {
+// 建立實心 RC 結構體雙折跑樓梯（甲梯、乙梯）與斜向臨時護欄，完全對照建築平面圖方向與上下跑順序：
+// - 甲梯 (entranceSide='south'): 出入口在南、休息平台在北；東跑上行 (1→10 往北)，西跑續上 (11→21 往南接上層)
+// - 乙梯 (entranceSide='north'): 出入口在北(面電梯廳)、休息平台在南；西跑上行 (1→10 往南)，東跑續上 (11→21 往北接上層)
+function buildStairFlight(x, z, w, d, fromY, toY, slabThickness, mats, entranceSide = 'south') {
   const stairGroup = new THREE.Group();
   const railGroup = new THREE.Group();
   const totalH = toY - fromY;
   const halfH = totalH / 2;
   const stepsPerFlight = 10;
 
-  // Slightly overlap into slab walls (0.06m) so zero visual gaps ever appear at slab junctions
   const overlap = 0.06;
   const wellW = w + overlap * 2;
   const landingD = Math.max(0.95, d * 0.30);
-  const flightLen = d - landingD + overlap; // extends flush into south slab edge
+  const flightLen = d - landingD + overlap;
   const centerGap = 0.12;
   const runW = (wellW - centerGap) / 2;
   const stepD = flightLen / stepsPerFlight;
   const stepH = halfH / stepsPerFlight;
 
-  const northEdgeZ = z - d / 2 - overlap;
-  const southEdgeZ = z + d / 2 + overlap;
-  const landingFrontZ = northEdgeZ + landingD + overlap;
+  const isNorthEntrance = entranceSide === 'north';
+  // Direction vector along Z from entrance toward mid-landing: +1 for 乙梯 (N→S), -1 for 甲梯 (S→N)
+  const dirZ = isNorthEntrance ? 1 : -1;
+  const entranceZ = isNorthEntrance ? z - d / 2 - overlap : z + d / 2 + overlap;
+  const backZ = isNorthEntrance ? z + d / 2 + overlap : z - d / 2 - overlap;
+  const landingFrontZ = backZ - dirZ * (landingD + overlap);
 
-  // 1. Lower flight (west half): starts flush at southEdgeZ (fromY) -> climbs north to landingFrontZ (fromY + halfH)
-  const leftX = x - (centerGap / 2 + runW / 2);
+  // Per architectural plans A2-3~A2-6:
+  // 甲梯 (south entrance): lower flight (上) is on EAST (+X), upper flight (下 from above) is on WEST (-X)
+  // 乙梯 (north entrance): lower flight (上) is on WEST (-X), upper flight (下 from above) is on EAST (+X)
+  const lowerX = isNorthEntrance ? x - (centerGap / 2 + runW / 2) : x + (centerGap / 2 + runW / 2);
+  const upperX = isNorthEntrance ? x + (centerGap / 2 + runW / 2) : x - (centerGap / 2 + runW / 2);
+  const lowerRailX = isNorthEntrance ? x - centerGap / 2 : x + centerGap / 2;
+  const upperRailX = isNorthEntrance ? x + centerGap / 2 : x - centerGap / 2;
+
+  // 1. Lower flight: starts flush at entranceZ (fromY) -> climbs toward landingFrontZ (fromY + halfH)
   for (let i = 0; i < stepsPerFlight; i++) {
     const riserTop = fromY + stepH * (i + 1);
     const stepBase = Math.max(fromY - slabThickness, riserTop - stepH - 0.32);
     const blockH = riserTop - stepBase;
     const step = new THREE.Mesh(new THREE.BoxGeometry(runW, blockH, stepD + 0.02), mats.stairStep);
-    step.position.set(leftX, stepBase + blockH / 2, southEdgeZ - stepD * (i + 0.5));
+    step.position.set(lowerX, stepBase + blockH / 2, entranceZ + dirZ * stepD * (i + 0.5));
     step.castShadow = true;
     step.receiveShadow = true;
     stairGroup.add(step);
   }
 
-  // Structural sloped RC waist slab beneath lower flight (ties into lower slab and mid landing)
+  // Structural sloped RC waist slab beneath lower flight
   const lowerDiag = Math.hypot(flightLen, halfH);
-  const lowerAngle = Math.atan2(halfH, flightLen);
+  const slopeAngle = Math.atan2(halfH, flightLen);
   const waistThick = 0.24;
   const lowerWaist = new THREE.Mesh(
     new THREE.BoxGeometry(runW, waistThick, lowerDiag + 0.25),
     mats.slabDark
   );
   lowerWaist.position.set(
-    leftX,
+    lowerX,
     fromY + halfH / 2 - waistThick * 0.45,
-    (southEdgeZ + landingFrontZ) / 2
+    (entranceZ + landingFrontZ) / 2
   );
-  lowerWaist.rotation.x = lowerAngle;
+  lowerWaist.rotation.x = -dirZ * slopeAngle;
   lowerWaist.castShadow = true;
   lowerWaist.receiveShadow = true;
   stairGroup.add(lowerWaist);
@@ -736,17 +825,17 @@ function buildStairFlight(x, z, w, d, fromY, toY, slabThickness, mats) {
     new THREE.BoxGeometry(runW, slabThickness + 0.06, 0.28),
     mats.stairStep
   );
-  lowerStartBeam.position.set(leftX, fromY - (slabThickness + 0.06) / 2 + 0.02, southEdgeZ + 0.06);
+  lowerStartBeam.position.set(lowerX, fromY - (slabThickness + 0.06) / 2 + 0.02, entranceZ - dirZ * 0.06);
   stairGroup.add(lowerStartBeam);
 
-  // 2. Mid landing structural RC slab (spans full well width + embeds into north/east/west boundaries)
+  // 2. Mid landing structural RC slab (at backZ)
   const landingThick = 0.26;
-  const fullLandingD = landingFrontZ - northEdgeZ + 0.06;
+  const fullLandingD = Math.abs(backZ - landingFrontZ) + 0.06;
   const landing = new THREE.Mesh(
     new THREE.BoxGeometry(wellW, landingThick, fullLandingD),
     mats.stairStep
   );
-  landing.position.set(x, fromY + halfH - landingThick / 2, northEdgeZ + fullLandingD / 2 - 0.02);
+  landing.position.set(x, fromY + halfH - landingThick / 2, (backZ + landingFrontZ) / 2);
   landing.castShadow = true;
   landing.receiveShadow = true;
   stairGroup.add(landing);
@@ -759,62 +848,61 @@ function buildStairFlight(x, z, w, d, fromY, toY, slabThickness, mats) {
   landingBeam.position.set(x, fromY + halfH - 0.17, landingFrontZ);
   stairGroup.add(landingBeam);
 
-  // 3. Upper flight (east half): starts at landingFrontZ (fromY + halfH) -> climbs south flush to southEdgeZ (toY)
-  const rightX = x + (centerGap / 2 + runW / 2);
+  // 3. Upper flight: starts at landingFrontZ (fromY + halfH) -> climbs back to entranceZ (toY)
   for (let i = 0; i < stepsPerFlight; i++) {
     const riserTop = fromY + halfH + stepH * (i + 1);
     const stepBase = riserTop - stepH - 0.30;
     const blockH = riserTop - stepBase;
     const step = new THREE.Mesh(new THREE.BoxGeometry(runW, blockH, stepD + 0.02), mats.stairStep);
-    step.position.set(rightX, stepBase + blockH / 2, landingFrontZ + stepD * (i + 0.5));
+    step.position.set(upperX, stepBase + blockH / 2, landingFrontZ - dirZ * stepD * (i + 0.5));
     step.castShadow = true;
     step.receiveShadow = true;
     stairGroup.add(step);
   }
 
-  // Structural sloped RC waist slab beneath upper flight (ties mid landing solidly into upper slab!)
+  // Structural sloped RC waist slab beneath upper flight
   const upperWaist = new THREE.Mesh(
     new THREE.BoxGeometry(runW, waistThick, lowerDiag + 0.28),
     mats.slabDark
   );
   upperWaist.position.set(
-    rightX,
+    upperX,
     fromY + halfH * 1.5 - waistThick * 0.45,
-    (landingFrontZ + southEdgeZ) / 2
+    (landingFrontZ + entranceZ) / 2
   );
-  upperWaist.rotation.x = -lowerAngle;
+  upperWaist.rotation.x = dirZ * slopeAngle;
   upperWaist.castShadow = true;
   upperWaist.receiveShadow = true;
   stairGroup.add(upperWaist);
 
-  // Upper top landing structural header beam (flush at toY, embeds 0.24m into upper floor slab — zero gap!)
+  // Upper top landing structural header beam (flush at toY into upper floor slab)
   const upperHeader = new THREE.Mesh(
     new THREE.BoxGeometry(runW + 0.08, slabThickness + 0.08, 0.36),
     mats.stairStep
   );
-  upperHeader.position.set(rightX, toY - (slabThickness + 0.08) / 2, southEdgeZ + 0.08);
+  upperHeader.position.set(upperX, toY - (slabThickness + 0.08) / 2, entranceZ - dirZ * 0.08);
   upperHeader.castShadow = true;
   upperHeader.receiveShadow = true;
   stairGroup.add(upperHeader);
 
-  // Solid structural curb along the narrow center spine between the two flights
+  // Solid structural curb along center spine between the two flights
   const spineCurb = new THREE.Mesh(
     new THREE.BoxGeometry(centerGap + 0.04, 0.22, flightLen + 0.1),
     mats.slabDark
   );
-  spineCurb.position.set(x, fromY + halfH - 0.11, (landingFrontZ + southEdgeZ) / 2);
+  spineCurb.position.set(x, fromY + halfH - 0.11, (landingFrontZ + entranceZ) / 2);
   stairGroup.add(spineCurb);
 
   // 4. Sloped temporary safety guardrails along inner open stair edges
   const lowerRail = createGuardrailRun(
-    x - centerGap / 2, southEdgeZ - 0.08,
-    x - centerGap / 2, landingFrontZ,
+    lowerRailX, entranceZ + dirZ * 0.08,
+    lowerRailX, landingFrontZ,
     fromY, mats,
     { yEnd: fromY + halfH }
   );
   const upperRail = createGuardrailRun(
-    x + centerGap / 2, landingFrontZ,
-    x + centerGap / 2, southEdgeZ - 0.08,
+    upperRailX, landingFrontZ,
+    upperRailX, entranceZ + dirZ * 0.08,
     fromY + halfH, mats,
     { yEnd: toY }
   );
@@ -1186,10 +1274,12 @@ export function buildLukangBuildingScene(scene) {
     });
 
     // Stairs connecting down to previous floor (B1F is bottom habitable level, so stairs start from 1F→B1F up to RF→4F)
+    // 甲梯: entrance on SOUTH (walls W/E/N, east flight UP, west flight DOWN)
+    // 乙梯: entrance on NORTH toward elevator lobby (walls W/E/S, west flight UP, east flight DOWN)
     if (fIdx > 0) {
       const prevElev = FLOORS[fIdx - 1].elevation;
-      const stairA = buildStairFlight(19.0, 9.8, 2.8, 3.4, prevElev, floor.elevation, floor.slabThickness, mats);
-      const stairB = buildStairFlight(46.2, 14.4, 3.4, 3.6, prevElev, floor.elevation, floor.slabThickness, mats);
+      const stairA = buildStairFlight(19.0, 9.8, 2.8, 3.4, prevElev, floor.elevation, floor.slabThickness, mats, 'south');
+      const stairB = buildStairFlight(46.2, 14.4, 3.4, 3.6, prevElev, floor.elevation, floor.slabThickness, mats, 'north');
       fGroup.add(stairA.stairGroup, stairB.stairGroup, stairA.railGroup, stairB.railGroup);
       stairRailGroups.push({ floorId: floor.id, group: stairA.railGroup });
       stairRailGroups.push({ floorId: floor.id, group: stairB.railGroup });

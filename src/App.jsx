@@ -472,7 +472,7 @@ export default function App() {
             </div>
             {wallMode === 'hidden' && (
               <div className="ext-wall-notice">
-                已取消實牆：外牆邊緣與電梯井已自動改設護欄
+                已取消實牆：外牆、電梯井與樓梯井已改設護欄
               </div>
             )}
             <div className="ctrl-row">
