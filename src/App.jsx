@@ -451,7 +451,7 @@ export default function App() {
           {/* Display Controls */}
           <div className="display-controls">
             <div className="ctrl-row">
-              <span><Eye size={13} /> 外牆</span>
+              <span><Eye size={13} /> 實牆</span>
               <div className="seg-group">
                 <button
                   type="button"
@@ -467,12 +467,12 @@ export default function App() {
                   type="button"
                   className={wallMode === 'hidden' ? 'active' : ''}
                   onClick={() => setWallMode('hidden')}
-                >取消外牆</button>
+                >取消實牆</button>
               </div>
             </div>
             {wallMode === 'hidden' && (
               <div className="ext-wall-notice">
-                已取消外牆：全棟樓板外緣已自動連動護欄
+                已取消實牆：外牆邊緣與電梯井已自動改設護欄
               </div>
             )}
             <div className="ctrl-row">

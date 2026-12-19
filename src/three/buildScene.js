@@ -41,6 +41,11 @@ function makeMaterials() {
     terracotta: new THREE.MeshStandardMaterial({ color: '#c76a42', roughness: 0.65, metalness: 0.1 }),
     trimWhite: new THREE.MeshStandardMaterial({ color: '#f0eee9', roughness: 0.7 }),
     interiorWall: new THREE.MeshStandardMaterial({ color: '#e5e7eb', roughness: 0.85, side: THREE.DoubleSide }),
+    shaftWall: new THREE.MeshStandardMaterial({ color: '#d1d5db', roughness: 0.82, metalness: 0.05 }),
+    elevDoorMetal: new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.32, metalness: 0.72 }),
+    elevDoorFrame: new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.38, metalness: 0.65 }),
+    elevPanelDark: new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.3, metalness: 0.4 }),
+    elevLed: new THREE.MeshBasicMaterial({ color: '#38bdf8' }),
     slab: new THREE.MeshStandardMaterial({ map: concreteTex, roughness: 0.9, metalness: 0.04 }),
     slabDark: new THREE.MeshStandardMaterial({ color: '#7c8490', roughness: 0.92 }),
     stairStep: new THREE.MeshStandardMaterial({ color: '#b8bec8', roughness: 0.85 }),
@@ -308,6 +313,98 @@ function createGuardrailRun(x1, z1, x2, z2, baseY, mats, options = {}) {
   return group;
 }
 
+// 建立電梯井 RC 實牆（三面封閉 + 北側出入口牆面與一般雙開不鏽鋼電梯門）
+function buildElevatorShaftEnclosure(op, floor, mats) {
+  const group = new THREE.Group();
+  const baseY = floor.elevation + (op.yOffset || 0);
+  const h = floor.height;
+  const { x, z, w, d } = op;
+  const x1 = x - w / 2;
+  const x2 = x + w / 2;
+  const z1 = z - d / 2; // North face (elevator lobby entrance)
+  const z2 = z + d / 2; // South face
+  const thick = 0.22;
+
+  // West, East, South solid RC shaft walls
+  const westWall = new THREE.Mesh(new THREE.BoxGeometry(thick, h, d + thick), mats.shaftWall);
+  westWall.position.set(x1, baseY + h / 2, z);
+  westWall.castShadow = true;
+  westWall.receiveShadow = true;
+
+  const eastWall = new THREE.Mesh(new THREE.BoxGeometry(thick, h, d + thick), mats.shaftWall);
+  eastWall.position.set(x2, baseY + h / 2, z);
+  eastWall.castShadow = true;
+  eastWall.receiveShadow = true;
+
+  const southWall = new THREE.Mesh(new THREE.BoxGeometry(w + thick, h, thick), mats.shaftWall);
+  southWall.position.set(x, baseY + h / 2, z2);
+  southWall.castShadow = true;
+  southWall.receiveShadow = true;
+
+  group.add(westWall, eastWall, southWall);
+
+  // North entrance wall with standard double-leaf stainless elevator door (1.30m W x 2.20m H)
+  const doorW = Math.min(1.36, w - 0.8);
+  const doorH = 2.2;
+  const sideW = (w - doorW) / 2;
+
+  const northLeft = new THREE.Mesh(new THREE.BoxGeometry(sideW, h, thick), mats.shaftWall);
+  northLeft.position.set(x1 + sideW / 2, baseY + h / 2, z1);
+  northLeft.castShadow = true;
+
+  const northRight = new THREE.Mesh(new THREE.BoxGeometry(sideW, h, thick), mats.shaftWall);
+  northRight.position.set(x2 - sideW / 2, baseY + h / 2, z1);
+  northRight.castShadow = true;
+
+  const topH = Math.max(0.2, h - doorH);
+  const northTop = new THREE.Mesh(new THREE.BoxGeometry(doorW, topH, thick), mats.shaftWall);
+  northTop.position.set(x, baseY + doorH + topH / 2, z1);
+  northTop.castShadow = true;
+
+  group.add(northLeft, northRight, northTop);
+
+  // Elevator door stainless frame (jambs + transom)
+  const frameThick = thick + 0.05;
+  const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.1, doorH, frameThick), mats.elevDoorFrame);
+  jambL.position.set(x - doorW / 2 + 0.05, baseY + doorH / 2, z1);
+  const jambR = new THREE.Mesh(new THREE.BoxGeometry(0.1, doorH, frameThick), mats.elevDoorFrame);
+  jambR.position.set(x + doorW / 2 - 0.05, baseY + doorH / 2, z1);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.1, frameThick), mats.elevDoorFrame);
+  head.position.set(x, baseY + doorH - 0.05, z1);
+
+  // Two stainless steel sliding elevator door leaves with narrow center seam
+  const leafW = (doorW - 0.22) / 2;
+  const leafH = doorH - 0.1;
+  const leafL = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, 0.06), mats.elevDoorMetal);
+  leafL.position.set(x - leafW / 2 - 0.01, baseY + leafH / 2, z1);
+  const leafR = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, 0.06), mats.elevDoorMetal);
+  leafR.position.set(x + leafW / 2 + 0.01, baseY + leafH / 2, z1);
+
+  // Dark center seam line between doors
+  const seam = new THREE.Mesh(new THREE.BoxGeometry(0.02, leafH, 0.07), mats.elevPanelDark);
+  seam.position.set(x, baseY + leafH / 2, z1);
+
+  // Floor indicator panel above door + hall call button box on right jamb (facing north lobby -Z)
+  const indicatorBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.04), mats.elevPanelDark);
+  indicatorBox.position.set(x, baseY + doorH + 0.16, z1 - thick / 2 - 0.02);
+  const indicatorLed = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.045), mats.elevLed);
+  indicatorLed.position.set(x, baseY + doorH + 0.16, z1 - thick / 2 - 0.025);
+
+  const callPanel = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.04), mats.elevDoorFrame);
+  callPanel.position.set(x + doorW / 2 + 0.16, baseY + 1.15, z1 - thick / 2 - 0.02);
+  const btnUp = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.05), mats.elevLed);
+  btnUp.position.set(x + doorW / 2 + 0.16, baseY + 1.2, z1 - thick / 2 - 0.025);
+  const btnDn = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.05), mats.elevLed);
+  btnDn.position.set(x + doorW / 2 + 0.16, baseY + 1.1, z1 - thick / 2 - 0.025);
+
+  group.add(jambL, jambR, head, leafL, leafR, seam, indicatorBox, indicatorLed, callPanel, btnUp, btnDn);
+
+  group.traverse((ch) => {
+    if (ch.isMesh) ch.userData.openingId = op.id;
+  });
+  return group;
+}
+
 // 建立單一開口的「防護前」與「防護後」兩組 3D 物件
 function buildOpeningObjects(op, floor, mats) {
   const baseY = floor.elevation + (op.yOffset || 0);
@@ -316,6 +413,9 @@ function buildOpeningObjects(op, floor, mats) {
 
   const unprotectedGroup = new THREE.Group();
   const protectedGroup = new THREE.Group();
+  let shaftEnclosure = null;
+  let railSubGroup = null;
+  let netSubGroup = null;
   const hitMeshes = [];
 
   if (op.kind === 'edge' && op.segments) {
@@ -414,7 +514,17 @@ function buildOpeningObjects(op, floor, mats) {
         protectedGroup.add(c);
       });
     } else if (op.protection === 'safety_net') {
-      // 《營造安全衛生設施標準》第 20 + 22 條：電梯井四周護欄 + 井內防墜安全網
+      // 電梯井：實牆存在時顯示 RC 實牆＋一般雙開電梯門；取消實牆後改設四面臨時護欄＋井內防墜安全網
+      shaftEnclosure = buildElevatorShaftEnclosure(op, floor, mats);
+      shaftEnclosure.traverse((ch) => {
+        if (ch.isMesh) hitMeshes.push(ch);
+      });
+      root.add(shaftEnclosure);
+
+      railSubGroup = new THREE.Group();
+      netSubGroup = new THREE.Group();
+
+      // 《營造安全衛生設施標準》第 20 條：取消實牆後之電梯井四周臨時施工護欄
       const pad = 0.06;
       const edges = [
         [x1 - pad, z1 - pad, x2 + pad, z1 - pad, true],
@@ -433,10 +543,10 @@ function buildOpeningObjects(op, floor, mats) {
             hitMeshes.push(ch);
           }
         });
-        protectedGroup.add(r);
+        railSubGroup.add(r);
       });
 
-      // Safety net stretched inside elevator shaft (slightly recessed -0.65m with slight sag)
+      // 《營造安全衛生設施標準》第 22 條：電梯井內張掛防墜安全網
       const netGeo = new THREE.PlaneGeometry(w - 0.12, d - 0.12, 8, 8);
       netGeo.rotateX(-Math.PI / 2);
       const posAttr = netGeo.attributes.position;
@@ -450,13 +560,9 @@ function buildOpeningObjects(op, floor, mats) {
       const netMesh = new THREE.Mesh(netGeo, mats.safetyNet);
       netMesh.position.set(x, baseY - 0.55, z);
       netMesh.userData = { openingId: op.id };
-      protectedGroup.add(netMesh);
+      netSubGroup.add(netMesh);
       hitMeshes.push(netMesh);
 
-      // Perimeter anchor rope frame inside shaft
-      const ropeFrame = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, 0.05, d - 0.08), mats.netRope);
-      ropeFrame.position.set(x, baseY - 0.55, z);
-      // Hollow look via 4 bars
       const barH = 0.05;
       const rBars = [
         [x, z1 + 0.06, w - 0.1, barH],
@@ -467,10 +573,20 @@ function buildOpeningObjects(op, floor, mats) {
       rBars.forEach(([bx, bz, bw, bd]) => {
         const bm = new THREE.Mesh(new THREE.BoxGeometry(bw, barH, bd), mats.netRope);
         bm.position.set(bx, baseY - 0.55, bz);
-        protectedGroup.add(bm);
+        netSubGroup.add(bm);
       });
+
+      protectedGroup.add(railSubGroup, netSubGroup);
     } else {
-      // Standard guardrail around big hole or stair well
+      // Standard guardrail around big hole or stair well (for B1F elevator pit B06, also build solid shaft enclosure!)
+      if (op.id === 'B1F-OP-01') {
+        shaftEnclosure = buildElevatorShaftEnclosure(op, floor, mats);
+        shaftEnclosure.traverse((ch) => {
+          if (ch.isMesh) hitMeshes.push(ch);
+        });
+        root.add(shaftEnclosure);
+        railSubGroup = new THREE.Group();
+      }
       const pad = 0.06;
       const edges =
         op.kind === 'stair'
@@ -498,8 +614,15 @@ function buildOpeningObjects(op, floor, mats) {
             hitMeshes.push(ch);
           }
         });
-        protectedGroup.add(r);
+        if (railSubGroup) {
+          railSubGroup.add(r);
+        } else {
+          protectedGroup.add(r);
+        }
       });
+      if (railSubGroup) {
+        protectedGroup.add(railSubGroup);
+      }
     }
   }
 
@@ -527,6 +650,9 @@ function buildOpeningObjects(op, floor, mats) {
     root,
     unprotectedGroup,
     protectedGroup,
+    shaftEnclosure,
+    railSubGroup,
+    netSubGroup,
     highlightMesh,
     hitMeshes
   };

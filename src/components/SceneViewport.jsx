@@ -43,6 +43,7 @@ function findNearestUnprotectedHazard(floorId, x, z, protectionMap, wallMode) {
 
   for (const op of floor.openings) {
     if (op.requiresNoExteriorWall && wallMode !== 'hidden') continue;
+    if ((op.kind === 'elevator' || op.id === 'B1F-OP-01') && wallMode !== 'hidden') continue;
     if (protectionMap[op.id]) continue; // Already protected!
     let dist = Infinity;
     if (op.kind === 'edge' && op.segments) {
@@ -418,8 +419,15 @@ export default function SceneViewport({
       }
     });
 
-    // Exterior wall display mode: solid / translucent / hidden
-    const extMaterials = [built.mats.redBrick, built.mats.lightGrey, built.mats.midGrey, built.mats.terracotta, built.mats.trimWhite];
+    // Exterior wall & elevator shaft wall display mode: solid / translucent / hidden (取消實牆)
+    const extMaterials = [
+      built.mats.redBrick,
+      built.mats.lightGrey,
+      built.mats.midGrey,
+      built.mats.terracotta,
+      built.mats.trimWhite,
+      built.mats.shaftWall
+    ];
     Object.values(built.exteriorWallGroups).forEach((eg) => {
       eg.visible = wallMode !== 'hidden';
     });
@@ -436,16 +444,29 @@ export default function SceneViewport({
     });
 
     // Protection state per opening
-    // Rule: slab edges that already have an exterior wall do NOT show a guardrail;
-    // when exterior walls are cancelled (wallMode === 'hidden'), ALL exterior wall slab edges show guardrails.
+    // Rules:
+    // 1. Slab edges with exterior walls do NOT show guardrails until walls are cancelled (wallMode === 'hidden').
+    // 2. Elevator shafts use solid RC walls + standard elevator doors when walls are present;
+    //    only when solid walls are cancelled (wallMode === 'hidden') do they switch to perimeter guardrails!
     const exteriorCancelled = wallMode === 'hidden';
     Object.entries(built.openingMap).forEach(([opId, entry]) => {
       const isProtected = Boolean(protectionMap[opId]);
       if (entry.data.requiresNoExteriorWall) {
-        // Covered by exterior wall when present, and by exteriorEdgeGroups when wall is cancelled (avoid double rails)
         entry.protectedGroup.visible = false;
         entry.unprotectedGroup.visible = false;
         entry.highlightMesh.visible = exteriorCancelled && selectedOpeningId === opId;
+      } else if (entry.shaftEnclosure) {
+        // Elevator shaft wall + standard elevator door vs. cancelled wall -> guardrail
+        entry.shaftEnclosure.visible = !exteriorCancelled;
+        if (entry.railSubGroup) {
+          entry.railSubGroup.visible = exteriorCancelled && isProtected;
+        }
+        if (entry.netSubGroup) {
+          entry.netSubGroup.visible = isProtected;
+        }
+        entry.protectedGroup.visible = isProtected;
+        entry.unprotectedGroup.visible = exteriorCancelled && !isProtected;
+        entry.highlightMesh.visible = selectedOpeningId === opId;
       } else {
         entry.protectedGroup.visible = isProtected;
         entry.unprotectedGroup.visible = !isProtected;
